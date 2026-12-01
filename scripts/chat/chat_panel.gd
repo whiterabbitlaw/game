@@ -60,6 +60,11 @@ var _fitting := false
 var _ime_poll := 0.0
 var _last_ime_sig := ""
 var _concept_note := false
+var _active_visual: Dictionary = {}
+var _model_lbl: Label
+var _stop_voice_btn: Button
+var _clear_visual_btn: Button
+var _vision_wait_gen := 0
 
 
 func open_chat(id: String) -> void:
@@ -132,6 +137,10 @@ func _build() -> void:
 	tts_btn = _flex_btn("语音开", "ghost")
 	tts_btn.pressed.connect(_toggle_tts)
 	actions.add_child(tts_btn)
+	_stop_voice_btn = _flex_btn("打断", "ghost")
+	_stop_voice_btn.pressed.connect(_interrupt_speech)
+	_stop_voice_btn.visible = false
+	actions.add_child(_stop_voice_btn)
 	var setb := _flex_btn("接口", "ghost")
 	setb.pressed.connect(_open_settings)
 	actions.add_child(setb)
@@ -163,6 +172,11 @@ func _build() -> void:
 	status_lbl.custom_minimum_size = Vector2(0, 0)
 	status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	root.add_child(status_lbl)
+	_model_lbl = UI.lbl("", 17, UI.INK_SOFT)
+	_model_lbl.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+	_model_lbl.custom_minimum_size = Vector2(0, 0)
+	_model_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root.add_child(_model_lbl)
 	_attach_lbl = UI.lbl("", 18, UI.INK)
 	_attach_lbl.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
 	_attach_lbl.custom_minimum_size = Vector2(0, 0)
@@ -225,7 +239,14 @@ func _build() -> void:
 	mrow.add_child(sttb)
 	var vidb := _flex_btn("视频", "ghost")
 	vidb.pressed.connect(_pick_video)
+	_clear_visual_btn = _flex_btn("清除画面", "ghost")
+	_clear_visual_btn.pressed.connect(_clear_active_visual)
+	_clear_visual_btn.visible = false
 	mrow.add_child(vidb)
+	mrow.add_child(_clear_visual_btn)
+	var resight_btn := _flex_btn("重看", "ghost")
+	resight_btn.pressed.connect(_resight_active_visual)
+	mrow.add_child(resight_btn)
 	client = ChatClient.new()
 	add_child(client)
 	client.chat_finished.connect(_on_chat)
@@ -254,6 +275,7 @@ func _build() -> void:
 	set_process_input(true)
 	set_process_unhandled_input(true)
 	_sync_tts_btn()
+	_sync_model_lbl()
 	_maybe_background_memory()
 	player = AudioStreamPlayer.new()
 	if AudioServer.get_bus_index("Voice") >= 0:
@@ -302,21 +324,22 @@ func _send() -> void:
 	if _vision_busy:
 		_set_status("图片还在看。看完，或出现失败提示之后，再发送。")
 		return
-	if not _attachments.is_empty() and _pending_b64 != "" and text.strip_edges() != _vision_question:
+	if _pending_b64 != "" and text.strip_edges() != "" and text.strip_edges() != _vision_question:
 		_vision_question = text.strip_edges()
 		_resight = true
 		_vision_busy = true
 		_set_status("按你这句话再看一次图…")
+		_arm_vision_timeout(25.0)
 		client.vision(_pending_b64, ChatVision.prompt_for(_vision_question), _pending_mime)
 		return
 	if _waiting:
 		return
 	if text == "" and _attachments.is_empty():
 		return
-	var stored := ChatVision.compose_stored(text, _attachments)
+	var attach_for_send := _attachments_for_send()
+	var stored := ChatVision.compose_stored(text, attach_for_send)
 	var prior: Array = memory.recent(30)
 	_set_composer("")
-	_show_attach("")
 	_interrupt_speech()
 	memory.append("user", stored)
 	_bubble("user", stored)
@@ -326,11 +349,10 @@ func _send() -> void:
 	var remembered := memory.answer_memory_question(text, profile.shared_facts())
 	if remembered != "":
 		_attachments = []
-		_pending_b64 = ""
 		_resight = false
 		_accept_reply(remembered)
 		return
-	if ChatNews.is_news_question(text) and _attachments.is_empty():
+	if ChatNews.is_news_question(text) and attach_for_send.is_empty():
 		var news_text := await _answer_news(text)
 		_accept_reply(news_text)
 		return
@@ -344,7 +366,7 @@ func _send() -> void:
 		voice.set_state(ChatVoiceSession.STATE_THINKING)
 	_set_status("正在想…")
 	_arm_wait_timeout(30.0, "想太久了，请再试一次。")
-	var packed := assembler.assemble(char_id, prior, stored, memory, _note, ChatPromptAssembler.DEFAULT_BUDGET, _attachments)
+	var packed := assembler.assemble(char_id, prior, stored, memory, _note, ChatPromptAssembler.DEFAULT_BUDGET, attach_for_send)
 	_attachments = []
 	_pending_b64 = ""
 	_resight = false
@@ -449,12 +471,18 @@ func _speak_reply(text: String) -> void:
 		voice.set_state(ChatVoiceSession.STATE_SPEAKING)
 		voice.set_tts_playing(true)
 	_set_status("正在说…")
+	if _stop_voice_btn:
+		_stop_voice_btn.visible = true
 	for s in parts:
 		client.tts_push(s, "ZH")
 
 
 func _on_tts_chunk(ok: bool, bytes: PackedByteArray, _text: String) -> void:
 	if not ok or bytes.is_empty():
+		if client and client.tts_pending():
+			_set_status("这一句没读出来，正在试下一句…")
+		elif _play_q.is_empty():
+			_set_status("语音没读出来。可以点「打断」后再发文字，或检查网络。")
 		_kick_play()
 		return
 	var stream := _stream_from_audio_bytes(bytes)
@@ -476,6 +504,8 @@ func _kick_play() -> void:
 					voice.set_state(ChatVoiceSession.STATE_IDLE)
 			if status_lbl and status_lbl.text.begins_with("正在说"):
 				_set_status("")
+			if _stop_voice_btn:
+				_stop_voice_btn.visible = false
 		return
 	if player == null:
 		return
@@ -499,6 +529,8 @@ func _interrupt_speech() -> void:
 		player.stop()
 	if voice:
 		voice.set_tts_playing(false)
+	if _stop_voice_btn:
+		_stop_voice_btn.visible = false
 
 
 func _stream_from_audio_bytes(bytes: PackedByteArray) -> AudioStream:
@@ -739,17 +771,30 @@ func _on_vision(ok: bool, text: String, _raw: Dictionary) -> void:
 			_set_status("正在看视频（%d 帧完成）…" % _vision_parts.size())
 		return
 	_vision_busy = false
+	_clear_vision_timeout()
 	if not ok or text.strip_edges() == "":
 		_resight = false
 		_attachments = []
 		var fail := ChatVision.explain_vision_error(text)
-		_show_attach(fail)
-		_set_status(fail)
+		if _pending_b64 != "" and str(_active_visual.get("b64", "")) != "":
+			_refresh_visual_attach_ui()
+			_set_status(fail + " 上一张已分析的画面仍可继续用文字追问。")
+		else:
+			_show_attach(fail)
+			_set_status(fail)
 		return
-	_attachments = [{"kind": "image", "description": text.strip_edges(), "name": _pending_image_name}]
-	var seen := "已看到：%s" % text.strip_edges()
-	_show_attach(seen)
-	_set_status(seen)
+	_active_visual = {
+		"kind": "image",
+		"b64": _pending_b64,
+		"mime": _pending_mime,
+		"name": _pending_image_name,
+		"description": text.strip_edges(),
+	}
+	_attachments = []
+	_refresh_visual_attach_ui()
+	_set_status("已看到画面。直接打字可继续追问；「重看」会按新问题再看一次。")
+	if _clear_visual_btn:
+		_clear_visual_btn.visible = true
 	if _resight:
 		_resight = false
 		_send()
@@ -781,6 +826,7 @@ func _on_stt(ok: bool, text: String, _raw: Dictionary) -> void:
 
 func _on_pick_failed(message: String) -> void:
 	_vision_busy = false
+	_clear_vision_timeout()
 	_resight = false
 	_attachments = []
 	_pending_b64 = ""
@@ -821,9 +867,13 @@ func _on_file(kind: String, bytes: PackedByteArray, mime: String, name: String) 
 	_resight = false
 	_vision_busy = true
 	_attachments = []
+	_active_visual = {}
+	if _clear_visual_btn:
+		_clear_visual_btn.visible = false
 	var label := name if name != "" else "图片"
 	_show_attach("正在看图：%s。看完之前发送不会带上画面。" % label)
 	_set_status("正在看图：%s" % label)
+	_arm_vision_timeout(25.0)
 	client.vision(_pending_b64, ChatVision.prompt_for(_vision_question), _pending_mime)
 
 
@@ -909,6 +959,9 @@ func _open_settings() -> void:
 			dlg.tree_exited.connect(_resume_html, CONNECT_ONE_SHOT)
 	else:
 		_resume_html()
+	if client:
+		client.reload_config()
+	_sync_model_lbl()
 
 
 func _suspend_html() -> void:
@@ -929,6 +982,7 @@ func _resume_html() -> void:
 	_bind_ime(input, _send)
 	_place_html_log()
 	_push_html_log()
+	_sync_model_lbl()
 
 
 func toggle_mini() -> void:
@@ -1126,6 +1180,98 @@ func _show_attach(message: String) -> void:
 		return
 	_attach_lbl.text = message
 	_attach_lbl.visible = message.strip_edges() != ""
+
+
+func _attachments_for_send() -> Array:
+	var out: Array = []
+	for a in _attachments:
+		out.append(a)
+	if str(_active_visual.get("description", "")).strip_edges() != "":
+		var row := _active_visual.duplicate()
+		if not row.has("kind"):
+			row["kind"] = "image"
+		out.append(row)
+	return out
+
+
+func _sync_model_lbl() -> void:
+	if _model_lbl == null or client == null:
+		return
+	client.reload_config()
+	if client.cfg.uses_custom_chat():
+		_model_lbl.text = "当前：自定义接口（不含看图模型选项）"
+		return
+	if client.cfg.provider != ChatConfig.PROVIDER_WORKER:
+		_model_lbl.text = ""
+		return
+	var chat := ChatConfig.worker_chat_label(client.cfg.effective_worker_model())
+	var vis := ChatConfig.worker_vision_label(client.cfg.effective_vision_model())
+	_model_lbl.text = "对话：%s｜看图：%s" % [chat, vis]
+
+
+func _clear_active_visual() -> void:
+	_active_visual = {}
+	_pending_b64 = ""
+	_pending_image_name = ""
+	_vision_question = ""
+	_show_attach("")
+	if _clear_visual_btn:
+		_clear_visual_btn.visible = false
+	_set_status("已清除当前画面。下一句将不再带上这张图。")
+
+
+func _resight_active_visual() -> void:
+	var b64 := _pending_b64 if _pending_b64 != "" else str(_active_visual.get("b64", ""))
+	if b64 == "":
+		_set_status("没有可重看的图。请先点「图片」选一张。")
+		return
+	if _vision_busy:
+		_set_status("图片还在看，请稍候。")
+		return
+	_pull_ime_into(input)
+	var q := input.text.strip_edges() if input else ""
+	_vision_question = q
+	_resight = q != ""
+	_pending_b64 = b64
+	_pending_mime = str(_active_visual.get("mime", _pending_mime))
+	_vision_busy = true
+	_set_status("按你这句话再看一次图…")
+	_arm_vision_timeout(25.0)
+	client.vision(b64, ChatVision.prompt_for(q), _pending_mime)
+
+
+func _refresh_visual_attach_ui() -> void:
+	var desc := str(_active_visual.get("description", "")).strip_edges()
+	if desc == "":
+		if not _vision_busy:
+			_show_attach("")
+		if _clear_visual_btn:
+			_clear_visual_btn.visible = false
+		return
+	var name := str(_active_visual.get("name", "图片"))
+	var short := desc if desc.length() <= 56 else desc.substr(0, 56) + "…"
+	_show_attach("当前画面仍有效（%s）：%s  继续打字即可追问；「重看」换问题再看，「清除画面」可去掉。" % [name, short])
+	if _clear_visual_btn:
+		_clear_visual_btn.visible = true
+
+
+func _arm_vision_timeout(sec: float) -> void:
+	_vision_wait_gen += 1
+	var g := _vision_wait_gen
+	get_tree().create_timer(sec).timeout.connect(func():
+		if g != _vision_wait_gen or not _vision_busy:
+			return
+		_vision_busy = false
+		_resight = false
+		_clear_vision_timeout()
+		var fail := ChatVision.explain_vision_error("看图超时")
+		_show_attach(fail)
+		_set_status(fail)
+	)
+
+
+func _clear_vision_timeout() -> void:
+	_vision_wait_gen += 1
 
 
 func _pull_ime_value() -> String:
