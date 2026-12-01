@@ -1,7 +1,7 @@
 /**
- * 时事检索。默认关闭。
- * rss 只拉固定的 BBC 世界新闻 RSS，不是全网搜索。
- * 问题正文不会拼进对外部的 URL。
+ * 联网检索（/v1/news）。默认关闭，由 NEWS_PROVIDER 决定能力：
+ * open｜wiki｜rss 免密钥；brave 需 BRAVE_SEARCH_API_KEY（勿进仓库）。
+ * 问题正文不会拼进 RSS URL；维基走公开 API。
  */
 
 export const RSS_FEED = {
@@ -17,8 +17,12 @@ const MAX_ITEMS = 6;
 const MAX_REDIRECTS = 2;
 const FETCH_MS = 8000;
 
+const WIKI_BASES = ["https://zh.wikipedia.org/w/api.php", "https://en.wikipedia.org/w/api.php"];
+const USER_AGENT = "qiyunju-chat/1.0 (networked Q&A; github.com/whiterabbitlaw/game)";
+
 export function newsCapability(env) {
   const provider = String((env && env.NEWS_PROVIDER) || "").trim().toLowerCase();
+  const hasBrave = Boolean(String((env && env.BRAVE_SEARCH_API_KEY) || "").trim());
   if (provider === "rss") {
     return {
       enabled: true,
@@ -27,12 +31,45 @@ export function newsCapability(env) {
       source: RSS_FEED.id,
     };
   }
+  if (provider === "wiki") {
+    return {
+      enabled: true,
+      kind: "wiki",
+      label: "维基百科公开 API。返回摘要与条目链接，不是新闻频道，也不是全网搜索。",
+      source: "wikipedia",
+    };
+  }
+  if (provider === "open") {
+    return {
+      enabled: true,
+      kind: "open",
+      label: "维基百科公开摘要 + BBC 世界新闻标题。不是全网搜索；没有命中时不会编造。",
+      sources: ["wikipedia", RSS_FEED.id],
+    };
+  }
+  if (provider === "brave") {
+    if (!hasBrave) {
+      return {
+        enabled: false,
+        kind: "none",
+        label: "Brave 搜索未配置",
+        missing:
+          "NEWS_PROVIDER=brave 但 Worker 未设置 BRAVE_SEARCH_API_KEY（Cloudflare 密钥，勿写入仓库或客户端）。",
+      };
+    }
+    return {
+      enabled: true,
+      kind: "web",
+      label: "Brave 搜索 API（需已配置密钥；有配额限制）",
+      source: "brave",
+    };
+  }
   return {
     enabled: false,
     kind: "none",
     label: "未配置公开检索",
     missing:
-      "Worker 变量 NEWS_PROVIDER 未设置。设为 rss 也只接通 BBC 世界新闻标题，不是全网搜索。一般网页检索没有可免密钥使用的官方接口；Brave、Bing 或其他搜索需要协调者单独同意账号、费用和密钥，密钥不能放进客户端。",
+      "Worker 变量 NEWS_PROVIDER 未设置。可选：open（维基+BBC 标题，免密钥）、wiki、rss；brave 需另行配置 BRAVE_SEARCH_API_KEY。",
   };
 }
 
@@ -172,12 +209,161 @@ export async function retrieveHeadlines(query, nowMs, fetchXml) {
   };
 }
 
-export async function answerNewsRequest(env, query, nowMs, fetchXml) {
+function wikiPageUrl(apiBase, title) {
+  const host = new URL(apiBase).hostname;
+  const slug = String(title || "").trim().replace(/ /g, "_");
+  return `https://${host}/wiki/${encodeURIComponent(slug)}`;
+}
+
+function isWikiHost(host) {
+  const h = String(host || "").toLowerCase();
+  return h.endsWith(".wikipedia.org");
+}
+
+export async function searchWikipedia(query, fetchJson) {
+  const q = String(query || "").trim().slice(0, MAX_QUERY);
+  const loader =
+    fetchJson ||
+    (async (url) => {
+      if (isBlockedTarget(url.split("?")[0])) throw new Error("blocked wiki");
+      const res = await fetch(url, {
+        headers: { Accept: "application/json", "User-Agent": USER_AGENT },
+        signal: AbortSignal.timeout(FETCH_MS),
+      });
+      if (!res.ok) throw new Error("wiki http " + res.status);
+      return res.json();
+    });
+  const out = [];
+  for (const base of WIKI_BASES) {
+    const url = `${base}?action=query&list=search&srsearch=${encodeURIComponent(q)}&format=json&utf8=1&origin=*&srlimit=4`;
+    let data;
+    try {
+      data = await loader(url);
+    } catch {
+      continue;
+    }
+    const hits = (data && data.query && data.query.search) || [];
+    for (const hit of hits) {
+      const title = sanitizeExcerpt(hit.title || "");
+      const excerpt = sanitizeExcerpt(hit.snippet || "");
+      const pageUrl = wikiPageUrl(base, title);
+      if (!title || isBlockedTarget(pageUrl)) continue;
+      out.push({
+        title,
+        url: pageUrl,
+        source: base.includes("zh.") ? "维基百科（中文）" : "维基百科（英文）",
+        published: "",
+        excerpt,
+        host: new URL(pageUrl).hostname,
+        age_hours: null,
+      });
+      if (out.length >= MAX_ITEMS) break;
+    }
+    if (out.length) break;
+  }
+  return out;
+}
+
+export async function retrieveBrave(query, env) {
+  const key = String((env && env.BRAVE_SEARCH_API_KEY) || "").trim();
+  if (!key) return { enabled: false, items: [], error: "brave_key_missing" };
+  const q = String(query || "").trim().slice(0, MAX_QUERY);
+  const res = await fetch(`https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=5`, {
+    method: "GET",
+    headers: { Accept: "application/json", "X-Subscription-Token": key, "User-Agent": USER_AGENT },
+    signal: AbortSignal.timeout(FETCH_MS),
+  });
+  if (!res.ok) throw new Error("brave http " + res.status);
+  const data = await res.json();
+  const rows = (((data || {}).web || {}).results || []).slice(0, MAX_ITEMS);
+  const items = [];
+  for (const row of rows) {
+    const url = String(row.url || "").trim();
+    const title = sanitizeExcerpt(row.title || "");
+    const excerpt = sanitizeExcerpt(row.description || "");
+    if (!title || isBlockedTarget(url)) continue;
+    items.push({
+      title,
+      url,
+      source: "Brave",
+      published: "",
+      excerpt,
+      host: new URL(url).hostname,
+      age_hours: null,
+    });
+  }
+  return {
+    enabled: true,
+    kind: "web",
+    label: "Brave 搜索 API",
+    source: "brave",
+    query: q,
+    retrieved_at: new Date().toISOString(),
+    covers: items.length > 0,
+    items,
+    note: items.length ? "只转述返回的网页标题与摘要，不保证完整或最新。" : "没有搜到条目。",
+  };
+}
+
+export async function retrieveOpen(query, nowMs, fetchXml, fetchJson) {
+  const q = String(query || "").trim().slice(0, MAX_QUERY);
+  const wiki = await searchWikipedia(q, fetchJson);
+  let rssItems = [];
+  try {
+    const rss = await retrieveHeadlines(q, nowMs, fetchXml);
+    rssItems = rss.items || [];
+  } catch {
+    rssItems = [];
+  }
+  const merged = dedupeItems([...wiki, ...rssItems]);
+  const matched = coversQuery(merged, q);
+  return {
+    enabled: true,
+    kind: "open",
+    label: "维基百科公开摘要 + BBC 世界新闻标题。不是全网搜索。",
+    sources: ["wikipedia", RSS_FEED.id],
+    query: q,
+    retrieved_at: new Date(nowMs || Date.now()).toISOString(),
+    covers: matched.length > 0,
+    items: matched.length ? matched.slice(0, MAX_ITEMS) : merged.slice(0, MAX_ITEMS),
+    note: matched.length
+      ? "条目来自维基或 BBC 标题源；标题不是已经核实的结论。"
+      : "维基和 BBC 标题都没有对上这个问题。不能确认，也没有改用付费搜索。",
+  };
+}
+
+function dedupeItems(items) {
+  const seen = new Set();
+  const out = [];
+  for (const item of items) {
+    const url = String(item.url || "");
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    out.push(item);
+  }
+  return out;
+}
+
+export async function answerNewsRequest(env, query, nowMs, fetchXml, fetchJson) {
   const capability = newsCapability(env);
   const q = String(query || "").trim().slice(0, MAX_QUERY);
   if (!q) return { ...capability, enabled: false, items: [], error: "query required" };
   if (!capability.enabled) return { ...capability, items: [], query: q, retrieved_at: new Date(nowMs || Date.now()).toISOString() };
+  const provider = String((env && env.NEWS_PROVIDER) || "").trim().toLowerCase();
   try {
+    if (provider === "brave") return await retrieveBrave(q, env);
+    if (provider === "wiki") {
+      const items = await searchWikipedia(q, fetchJson);
+      return {
+        ...capability,
+        query: q,
+        retrieved_at: new Date(nowMs || Date.now()).toISOString(),
+        covers: items.length > 0,
+        items,
+        note: items.length ? "维基摘要，不当作新闻结论。" : "维基没有搜到相关条目。",
+      };
+    }
+    if (provider === "open") return await retrieveOpen(q, nowMs, fetchXml, fetchJson);
     return await retrieveHeadlines(q, nowMs, fetchXml);
   } catch (err) {
     return {
@@ -186,7 +372,7 @@ export async function answerNewsRequest(env, query, nowMs, fetchXml) {
       covers: false,
       query: q,
       retrieved_at: new Date(nowMs || Date.now()).toISOString(),
-      error: "feed_unavailable",
+      error: provider === "brave" ? "brave_unavailable" : provider === "wiki" ? "wiki_unavailable" : "feed_unavailable",
       note: String(err && err.message ? err.message : err).slice(0, 160),
     };
   }

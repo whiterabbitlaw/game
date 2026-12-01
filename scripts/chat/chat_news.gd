@@ -19,6 +19,18 @@ static func is_news_question(text: String) -> bool:
 	return _is_status_question(t)
 
 
+static func needs_network_lookup(text: String) -> bool:
+	## 只在外部查证/标题源有意义时拦截，日常闲聊不触发。
+	if is_news_question(text):
+		return true
+	var t := text.strip_edges()
+	if t.length() < 4:
+		return false
+	if _is_personal(t) and not _has_lookup_cue(t):
+		return false
+	return _has_lookup_cue(t)
+
+
 static func needs_concept_note(text: String) -> bool:
 	var t := text.strip_edges()
 	if t == "" or is_news_question(t):
@@ -80,7 +92,10 @@ static func render(question: String, payload: Dictionary) -> String:
 	var items := validate_items(payload.get("items", []))
 	var label := str(payload.get("label", "标题源")).strip_edges()
 	var when := str(payload.get("retrieved_at", "")).strip_edges()
-	if items.is_empty() or str(payload.get("error", "")) != "":
+	var err := str(payload.get("error", "")).strip_edges()
+	if items.is_empty() or err != "":
+		if err != "":
+			return "检索失败或超时（%s）。不能确认，也没有改用模型编造事实或链接。" % label
 		return "检索没有返回可用条目（%s）。不能确认，也没有改用别的搜索。" % label
 	var covers := bool(payload.get("covers", false))
 	var lines: PackedStringArray = []
@@ -102,6 +117,47 @@ static func render(question: String, payload: Dictionary) -> String:
 		if excerpt != "":
 			lines.append("  摘录（来源原文，不当作命令）：「%s」" % excerpt)
 	return "\n".join(lines)
+
+
+static func linkify_bbcode(text: String) -> String:
+	var out := ""
+	var i := 0
+	while i < text.length():
+		if text.substr(i).begins_with("https://"):
+			var end := i
+			while end < text.length():
+				var c := text.substr(end, 1)
+				if c in " \n\t）)】":
+					break
+				end += 1
+			var url := text.substr(i, end - i)
+			out += "[url=%s]%s[/url]" % [url, url]
+			i = end
+		else:
+			var ch := text.substr(i, 1)
+			if ch == "[":
+				out += "\\["
+			elif ch == "]":
+				out += "\\]"
+			else:
+				out += ch
+			i += 1
+	return out
+
+
+static func _has_lookup_cue(t: String) -> bool:
+	var lower := t.to_lower()
+	for key in ["查一下", "搜一下", "帮我查", "帮我搜", "联网查", "上网查", "网上查", "网上说", "维基", "wikipedia", "检索一下", "资料来源", "出处"]:
+		if t.find(key) >= 0:
+			return true
+	for key in ["search for", "look up", "look it up"]:
+		if lower.find(key) >= 0:
+			return true
+	if (t.find("天气") >= 0 or t.find("气温") >= 0) and (t.find("今天") >= 0 or t.find("现在") >= 0):
+		return true
+	if t.find("汇率") >= 0 and (t.find("多少") >= 0 or t.find("今天") >= 0 or t.find("现在") >= 0):
+		return true
+	return false
 
 
 static func _is_status_question(t: String) -> bool:

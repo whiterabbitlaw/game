@@ -1,4 +1,12 @@
-import { answerNewsRequest, coversQuery, isBlockedTarget, newsCapability, parseRss, sanitizeExcerpt } from "../tools/chat-worker/src/news.mjs";
+import {
+  answerNewsRequest,
+  coversQuery,
+  isBlockedTarget,
+  newsCapability,
+  parseRss,
+  sanitizeExcerpt,
+  searchWikipedia,
+} from "../tools/chat-worker/src/news.mjs";
 
 const fails = [];
 function ok(cond, msg) {
@@ -42,6 +50,29 @@ ok(enabled.items.every((item) => item.url.startsWith("https://")), "returned url
 
 const failed = await answerNewsRequest({ NEWS_PROVIDER: "rss" }, "Anthropic IPO", now, async () => { throw new Error("blocked url"); });
 ok(failed.enabled === true && failed.items.length === 0 && failed.error === "feed_unavailable", "feed failure is empty, not invented");
+
+const wikiMock = async () => ({
+  query: {
+    search: [{ title: "Moon", snippet: "Earth satellite", pageid: 1 }],
+  },
+});
+const wikiItems = await searchWikipedia("moon", wikiMock);
+ok(wikiItems.length === 1 && wikiItems[0].url.startsWith("https://"), "wiki mock returns https link");
+
+const openCap = newsCapability({ NEWS_PROVIDER: "open" });
+ok(openCap.enabled === true && openCap.kind === "open", "open provider enabled without secrets");
+
+const open = await answerNewsRequest(
+  { NEWS_PROVIDER: "open" },
+  "moon landing",
+  now,
+  async () => xml,
+  wikiMock,
+);
+ok(open.enabled === true && open.items.some((it) => it.url.includes("wikipedia.org")), "open merges wiki results");
+
+const braveOff = newsCapability({ NEWS_PROVIDER: "brave" });
+ok(braveOff.enabled === false && String(braveOff.missing || "").includes("BRAVE"), "brave without key stays disabled");
 
 if (fails.length) {
   console.log("news_worker_test: FAILED", fails.length);
