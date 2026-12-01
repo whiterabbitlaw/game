@@ -5,6 +5,18 @@ extends RefCounted
 const PATH := "user://chat_config.json"
 const DEFAULT_WORKER_URL := "https://qiyunju-chat.whiterabbitlaw.workers.dev"
 const DEFAULT_WORKER_MODEL := "@cf/qwen/qwen3.8-27b"
+const DEFAULT_VISION_MODEL := "@cf/meta/llama-3.2-11b-vision-instruct"
+const RETIRED_WORKER_MODEL := "@cf/qwen/qwen3-30b-a3b-fp8"
+
+## 仅在 Workers AI 上实测可用的型号（不含已退役项）。
+const WORKER_CHAT_MODELS: Array = [
+	{"id": "@cf/qwen/qwen3.8-27b", "label": "Qwen3.8 27B（默认，较快）"},
+	{"id": "@cf/google/gemma-4-26b-a4b-it", "label": "Gemma 4 26B"},
+	{"id": "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "label": "Llama 3.3 70B（偏大）"},
+]
+const WORKER_VISION_MODELS: Array = [
+	{"id": "@cf/meta/llama-3.2-11b-vision-instruct", "label": "Llama 3.2 11B 视觉（默认）"},
+]
 
 const PROVIDER_WORKER := "worker"
 const PROVIDER_OPENAI := "openai"
@@ -20,6 +32,7 @@ var openai_api_key := ""
 var gemini_model := "gemini-2.5-flash"
 var gemini_api_key := ""
 var worker_model := ""
+var worker_vision_model := ""
 var news_auto := true
 
 
@@ -55,6 +68,8 @@ func apply_dict(cfg: Dictionary) -> void:
 		worker_model = str(cfg["model"]).strip_edges()
 	if cfg.has("worker_model"):
 		worker_model = str(cfg["worker_model"]).strip_edges()
+	if cfg.has("worker_vision_model"):
+		worker_vision_model = str(cfg["worker_vision_model"]).strip_edges()
 	if cfg.has("news_auto"):
 		news_auto = bool(cfg["news_auto"])
 	if cfg.has("gemini_model") and str(cfg["gemini_model"]).strip_edges() != "":
@@ -91,16 +106,52 @@ func to_dict() -> Dictionary:
 		"gemini_model": gemini_model,
 		"gemini_api_key": gemini_api_key,
 		"worker_model": worker_model,
+		"worker_vision_model": worker_vision_model,
 		"news_auto": news_auto,
 	}
 
 
 func effective_worker_model() -> String:
 	## 空配置和已停用的默认模型都改走当前还能调用的型号。不改用户另选的模型，也不写密钥。
-	var chosen := worker_model.strip_edges()
-	if chosen == "" or chosen == "@cf/qwen/qwen3-30b-a3b-fp8":
-		return DEFAULT_WORKER_MODEL
-	return chosen
+	return _pick_allowed(worker_model, WORKER_CHAT_MODELS, DEFAULT_WORKER_MODEL)
+
+
+func effective_vision_model() -> String:
+	return _pick_allowed(worker_vision_model, WORKER_VISION_MODELS, DEFAULT_VISION_MODEL)
+
+
+static func worker_chat_label(model_id: String) -> String:
+	var id := _pick_allowed(model_id, WORKER_CHAT_MODELS, DEFAULT_WORKER_MODEL)
+	return _label_for(id, WORKER_CHAT_MODELS, DEFAULT_WORKER_MODEL)
+
+
+static func worker_vision_label(model_id: String) -> String:
+	var id := _pick_allowed(model_id, WORKER_VISION_MODELS, DEFAULT_VISION_MODEL)
+	return _label_for(id, WORKER_VISION_MODELS, DEFAULT_VISION_MODEL)
+
+
+static func _pick_allowed(chosen_raw: String, catalog: Array, default_id: String) -> String:
+	var chosen := chosen_raw.strip_edges()
+	if chosen == "" or chosen == RETIRED_WORKER_MODEL:
+		return default_id
+	for row in catalog:
+		if typeof(row) != TYPE_DICTIONARY:
+			continue
+		if str(row.get("id", "")) == chosen:
+			return chosen
+	return default_id
+
+
+static func _label_for(model_id: String, catalog: Array, default_id: String) -> String:
+	var id := model_id.strip_edges()
+	if id == "":
+		id = default_id
+	for row in catalog:
+		if typeof(row) != TYPE_DICTIONARY:
+			continue
+		if str(row.get("id", "")) == id:
+			return str(row.get("label", id))
+	return id
 
 
 func uses_custom_chat() -> bool:

@@ -231,9 +231,10 @@ async function handleVision(request, env, origin) {
   if (image.length > MAX_MEDIA_CHARS) return json(origin, { error: "image too large" }, 413);
   if (!env.AI) return json(origin, { error: "Workers AI binding missing" }, 500);
   const mime = String(body.mime || "image/jpeg");
+  const model = body.model || env.VISION_MODEL || VISION_MODEL;
   let result;
   try {
-    result = await env.AI.run(VISION_MODEL, {
+    result = await env.AI.run(model, {
       messages: [
         {
           role: "user",
@@ -246,14 +247,14 @@ async function handleVision(request, env, origin) {
     });
   } catch (e1) {
     try {
-      result = await env.AI.run(VISION_MODEL, { image, prompt });
+      result = await env.AI.run(model, { image, prompt });
     } catch (e2) {
-      return json(origin, { error: String(e2 && e2.message ? e2.message : e2), model: VISION_MODEL }, 502);
+      return json(origin, { error: String(e2 && e2.message ? e2.message : e2), model }, 502);
     }
   }
   const text = extractText(result);
-  if (!text) return json(origin, { error: "vision returned no text", model: VISION_MODEL }, 502);
-  return json(origin, { text, model: VISION_MODEL });
+  if (!text) return json(origin, { error: "vision returned no text", model }, 502);
+  return json(origin, { text, model });
 }
 
 async function handleStt(request, env, origin) {

@@ -138,7 +138,8 @@ func extract_facts(messages: Array) -> void:
 
 
 func vision(image_b64: String, prompt: String = "", mime: String = "image/jpeg") -> void:
-	var body := {"image": image_b64, "mime": mime}
+	reload_config()
+	var body := {"image": image_b64, "mime": mime, "model": cfg.effective_vision_model()}
 	if prompt.strip_edges() != "":
 		body["prompt"] = prompt
 	_enqueue_bg("vision", cfg.worker_path("/v1/vision"), body)
@@ -213,10 +214,25 @@ func _on_bg_done(result: int, code: int, _headers: PackedStringArray, body: Pack
 		raw = parsed
 	var ok := result == HTTPRequest.RESULT_SUCCESS and code >= 200 and code < 300
 	var err := ""
-	if not ok:
+	if result == HTTPRequest.RESULT_TIMEOUT:
+		ok = false
+		err = _bg_timeout_message(mode)
+	elif not ok:
 		err = str(raw.get("error", "HTTP %d" % code if code else "请求失败"))
 	_emit_bg(ok, mode, raw, err)
 	_kick_bg()
+
+
+func _bg_timeout_message(mode: String) -> String:
+	match mode:
+		"vision":
+			return "看图超时"
+		"summarize":
+			return "摘要超时"
+		"extract":
+			return "记忆整理超时"
+		_:
+			return "请求超时"
 
 
 func _emit_bg(ok: bool, mode: String, raw: Dictionary, err: String) -> void:

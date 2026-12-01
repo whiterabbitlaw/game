@@ -15,6 +15,9 @@ var _gemini_box: VBoxContainer
 var _persona_name: LineEdit
 var _persona_birthday: LineEdit
 var _news_auto: CheckButton
+var _worker_chat_model: OptionButton
+var _worker_vision_model: OptionButton
+var _worker_model_box: VBoxContainer
 var profile := ChatProfile.new()
 
 
@@ -65,6 +68,20 @@ func build() -> Control:
 	_gemini_key = _edit(cfg.gemini_api_key, "AIza…", true)
 	_gemini_box.add_child(_gemini_key)
 	root.add_child(_gemini_box)
+	_worker_model_box = VBoxContainer.new()
+	_worker_model_box.add_theme_constant_override("separation", 8)
+	_worker_model_box.add_child(UI.lbl("畅聊模型（仅默认 Worker）", 24, UI.INK, true))
+	var wm_hint := UI.lbl("对话与看图可分开选。列表里只有当前 Cloudflare 免费 Workers AI 上实测可用的型号；换模型只影响之后的请求，不会清空聊天存档。", 18, UI.INK_SOFT)
+	wm_hint.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+	wm_hint.custom_minimum_size = Vector2(560, 0)
+	_worker_model_box.add_child(wm_hint)
+	_worker_model_box.add_child(UI.lbl("对话模型", 22, UI.INK, true))
+	_worker_chat_model = _model_option(ChatConfig.WORKER_CHAT_MODELS, cfg.effective_worker_model())
+	_worker_model_box.add_child(_worker_chat_model)
+	_worker_model_box.add_child(UI.lbl("看图模型", 22, UI.INK, true))
+	_worker_vision_model = _model_option(ChatConfig.WORKER_VISION_MODELS, cfg.effective_vision_model())
+	_worker_model_box.add_child(_worker_vision_model)
+	root.add_child(_worker_model_box)
 	_sync_vis()
 	root.add_child(UI.lbl("时事检索", 24, UI.INK, true))
 	var news_hint := UI.lbl("默认会在你问最近的新闻、上市或官宣时，只把这一句发给畅聊服务。不附带记忆、整段聊天或密钥。服务没接通时会直接说不能确认，不会假装查过，也不会编链接。即便接通，目前也只是一份公开标题源，不是全网搜索。", 18, UI.INK_SOFT)
@@ -109,6 +126,14 @@ func save() -> void:
 	cfg.gemini_api_key = _gemini_key.text.strip_edges()
 	if _news_auto:
 		cfg.news_auto = _news_auto.button_pressed
+	if _worker_chat_model and cfg.provider == ChatConfig.PROVIDER_WORKER:
+		var ci := _worker_chat_model.selected
+		if ci >= 0 and ci < ChatConfig.WORKER_CHAT_MODELS.size():
+			cfg.worker_model = str(ChatConfig.WORKER_CHAT_MODELS[ci].get("id", ""))
+	if _worker_vision_model and cfg.provider == ChatConfig.PROVIDER_WORKER:
+		var vi := _worker_vision_model.selected
+		if vi >= 0 and vi < ChatConfig.WORKER_VISION_MODELS.size():
+			cfg.worker_vision_model = str(ChatConfig.WORKER_VISION_MODELS[vi].get("id", ""))
 	cfg.save()
 	if _persona_name or _persona_birthday:
 		profile.save_persona({
@@ -123,6 +148,23 @@ func _sync_vis() -> void:
 		_openai_box.visible = i == 1
 	if _gemini_box:
 		_gemini_box.visible = i == 2
+	if _worker_model_box:
+		_worker_model_box.visible = i == 0
+
+
+func _model_option(catalog: Array, current_id: String) -> OptionButton:
+	var ob := OptionButton.new()
+	ob.custom_minimum_size = Vector2(560, 48)
+	ob.add_theme_font_size_override("font_size", 22)
+	var pick := 0
+	for idx in catalog.size():
+		var row: Dictionary = catalog[idx] if typeof(catalog[idx]) == TYPE_DICTIONARY else {}
+		var id := str(row.get("id", ""))
+		ob.add_item(str(row.get("label", id)), idx)
+		if id == current_id:
+			pick = idx
+	ob.select(pick)
+	return ob
 
 
 func _edit(text: String, placeholder: String, secret: bool = false) -> LineEdit:

@@ -18,6 +18,7 @@ func _initialize() -> void:
 	_test_news()
 	_test_anniversary()
 	_test_custom_api()
+	_test_worker_models()
 	_test_lorebook_st()
 	_test_memory_p2()
 	_test_events_p2()
@@ -716,6 +717,10 @@ func _test_custom_api() -> void:
 	cfg.worker_model = "@cf/qwen/qwen3-30b-a3b-fp8"
 	var retired := cfg.plan_chat([{"role": "user", "content": "你好"}])
 	_ok(str(retired["body"].get("model", "")) == ChatConfig.DEFAULT_WORKER_MODEL, "retired qwen id is not sent")
+	cfg.worker_vision_model = "not-a-real-vision"
+	_ok(cfg.effective_vision_model() == ChatConfig.DEFAULT_VISION_MODEL, "unknown vision model falls back")
+	cfg.worker_vision_model = "@cf/meta/llama-3.2-11b-vision-instruct"
+	_ok(cfg.effective_vision_model().find("llama-3.2-11b-vision") >= 0, "vision model sticks")
 	cfg.worker_model = ""
 	# openai compatible
 	cfg.provider = ChatConfig.PROVIDER_OPENAI
@@ -990,9 +995,9 @@ func _test_voice_p3() -> void:
 	_ok(ChatTextUtil.to_simplified("小雲今日靈田可曾澆過？") == "小云今日灵田可曾浇过？", "traditional to simplified")
 	_ok(ChatTextUtil.to_simplified("你好") == "你好", "already simplified stays")
 	var sw := FileAccess.get_file_as_string("res://web/sw.js")
-	_ok(sw.find("qiyunju-shell-v15") >= 0 and sw.find("qiyunju_chat.js") >= 0 and sw.find("qiyunju_ime.js") >= 0 and sw.find("NETWORK_FIRST") >= 0, "sw cache v12 network-first")
+	_ok(sw.find("qiyunju-shell-v16") >= 0 and sw.find("qiyunju_chat.js") >= 0 and sw.find("qiyunju_ime.js") >= 0 and sw.find("NETWORK_FIRST") >= 0, "sw cache v16 network-first")
 	var chat_js := FileAccess.get_file_as_string("res://web/qiyunju_chat.js")
-	_ok(chat_js.find("chat-17") >= 0 and chat_js.find("qiyunju-log") >= 0 and chat_js.find("pan-y") >= 0 and chat_js.find("setNote") >= 0, "build chat-17 sits with the log")
+	_ok(chat_js.find("chat-18") >= 0 and chat_js.find("qiyunju-log") >= 0 and chat_js.find("pan-y") >= 0 and chat_js.find("setNote") >= 0, "build chat-18 sits with the log")
 	var ime_js := FileAccess.get_file_as_string("res://web/qiyunju_ime.js")
 	_ok(ime_js.find("#fffaf3") >= 0 and ime_js.find("Math.max(36") < 0, "composer uses parchment and the reserved height")
 	var ime_src := FileAccess.get_file_as_string("res://scripts/chat/chat_web_input.gd")
@@ -1064,6 +1069,28 @@ func _test_vision_and_length() -> void:
 	_ok(back.get_width() <= 1280 and back.get_height() <= 1280, "prepared image is within 1280 (%dx%d)" % [back.get_width(), back.get_height()])
 	_ok(back.get_width() == 1280, "long edge is kept for readable detail (%d)" % back.get_width())
 	_ok(int(prepared.get("bytes", 0)) < 400000, "prepared payload stays small (%s)" % prepared.get("bytes", 0))
+	var turn2 := ChatVision.compose_stored("左下角还有别的字吗？", [{"kind": "image", "description": seen, "name": "demo.png"}])
+	_ok(turn2.find("左下角") >= 0 and turn2.find("红色方块") >= 0, "image follow-up keeps prior sight without re-upload")
+
+
+func _test_worker_models() -> void:
+	print("== worker models ==")
+	_ok(ChatConfig.WORKER_CHAT_MODELS.size() == 3, "three worker chat options")
+	for row in ChatConfig.WORKER_CHAT_MODELS:
+		_ok(str(row.get("id", "")).begins_with("@cf/"), "chat model id")
+		_ok(str(row.get("label", "")) != "", "chat model label zh")
+	_ok(ChatConfig.WORKER_VISION_MODELS.size() >= 1, "vision catalog not empty")
+	_ok(ChatConfig.worker_chat_label("@cf/qwen/qwen3-30b-a3b-fp8").find("Qwen") >= 0, "retired id maps to default label")
+	var cfg := ChatConfig.new()
+	cfg.path = "user://chat/_test_models_cfg.json"
+	cfg.worker_model = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+	cfg.worker_vision_model = "@cf/meta/llama-3.2-11b-vision-instruct"
+	_ok(cfg.save() == OK, "model cfg saves")
+	cfg.load_from_disk()
+	_ok(cfg.effective_worker_model().find("llama-3.3-70b") >= 0, "chat model round-trip")
+	_ok(cfg.effective_vision_model().find("vision") >= 0, "vision model round-trip")
+	cfg.apply_dict({"worker_model": ChatConfig.RETIRED_WORKER_MODEL})
+	_ok(cfg.effective_worker_model() == ChatConfig.DEFAULT_WORKER_MODEL, "retired in json migrates")
 
 
 func _test_chat_panel_layout() -> void:
