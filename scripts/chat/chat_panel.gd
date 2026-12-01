@@ -352,6 +352,11 @@ func _send() -> void:
 		_resight = false
 		_accept_reply(remembered)
 		return
+	if ChatClock.is_clock_question(text) and attach_for_send.is_empty():
+		_attachments = []
+		_resight = false
+		_accept_reply(ChatClock.answer(text))
+		return
 	if ChatNews.needs_network_lookup(text) and attach_for_send.is_empty():
 		var news_text := await _answer_network(text)
 		_accept_reply(news_text)

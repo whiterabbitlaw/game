@@ -5,6 +5,7 @@
  * 时事检索默认关闭。NEWS_PROVIDER=rss 也只是 BBC 标题源，不是全网搜索。
  */
 import { answerNewsRequest, newsCapability } from "./news.mjs";
+import { coalesceSystemMessages } from "./messages.mjs";
 
 // qwen3-30b-a3b-fp8 was deprecated by Cloudflare on 2026-11-20 (error 5028).
 // Production still answers a request that includes `model`. This default applies
@@ -320,12 +321,7 @@ function toSimplified(text) {
 
 async function generateText(env, messages, model) {
 
-  const clean = messages
-    .filter((m) => m && m.content)
-    .map((m) => ({
-      role: m.role === "assistant" || m.role === "system" || m.role === "user" ? m.role : "user",
-      content: String(m.content),
-    }));
+  const clean = coalesceSystemMessages(messages);
   if (env.GEMINI_API_KEY) {
     return geminiGenerate(env.GEMINI_API_KEY, clean, env.GEMINI_MODEL || "gemini-2.5-flash");
   }
