@@ -73,10 +73,8 @@ func assemble(char_id: String, history: Array, user_text: String, memory: ChatMe
 	var sys_tokens := ChatLorebook.estimate_tokens(system_text + "\n" + post + "\n" + user_text)
 	var remain := maxi(400, token_budget - sys_tokens)
 	var kept := _trim_history(history, remain)
-	var messages: Array = []
-	messages.append({"role": "system", "content": system_text})
 	var depth_secs := registry.at_depth_sections(sections)
-	# 按 depth 插入：depth=1 表示紧贴当前句之前（历史末尾之后）；depth=n 插在倒数 n 条之前。
+	# depth 片段以前会插 system 到历史中间；Workers AI Qwen 要求 system 只能在开头。
 	var inserts: Dictionary = {}
 	for s in depth_secs:
 		var d := maxi(1, int(s.get("depth", 1)))
@@ -86,19 +84,23 @@ func assemble(char_id: String, history: Array, user_text: String, memory: ChatMe
 		if not inserts.has(idx):
 			inserts[idx] = PackedStringArray()
 		inserts[idx].append(_macro(str(s.get("content", "")), char_name))
+	var system_body := system_text
+	if post != "":
+		system_body = (system_body + "\n\n" + post).strip_edges()
+	var messages: Array = []
+	messages.append({"role": "system", "content": system_body})
 	for i in kept.size():
-		if inserts.has(i):
-			messages.append({"role": "system", "content": "\n".join(inserts[i])})
 		var m: Dictionary = kept[i]
 		var role := str(m.get("role", "user"))
 		if role != "user" and role != "assistant" and role != "system":
 			role = "assistant"
 		var content := str(m.get("content", ""))
+		if inserts.has(i):
+			var depth_blk := "\n".join(inserts[i])
+			content = ("【参考】\n" + depth_blk + "\n\n" + content).strip_edges()
 		if memory != null and role == "user":
 			content = memory.model_user_line(content)
 		messages.append({"role": role, "content": content})
-	if post != "":
-		messages.append({"role": "system", "content": post})
 	messages.append({"role": "user", "content": user_text})
 
 	last_meta = {

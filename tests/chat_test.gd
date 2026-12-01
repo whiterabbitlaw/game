@@ -16,6 +16,7 @@ func _initialize() -> void:
 	_test_share_copies()
 	_test_nine_long()
 	_test_news()
+	_test_clock()
 	_test_anniversary()
 	_test_custom_api()
 	_test_worker_models()
@@ -137,6 +138,16 @@ func _test_assembler() -> void:
 	_ok(sys.find("道友") >= 0, "{{user}} macro")
 	_ok(sys.find("云籍阁") >= 0 or sys.find("小云") >= 0, "lore injected")
 	_ok(str(msgs[msgs.size() - 1].get("content", "")) == "再讲讲云籍阁吧", "user text last")
+	var past_roles := false
+	var order_ok := true
+	for m in msgs:
+		var r := str(m.get("role", ""))
+		if r != "system":
+			past_roles = true
+		elif past_roles:
+			order_ok = false
+			break
+	_ok(order_ok, "no system messages after user/assistant (Workers AI)")
 	_ok(str(packed.get("first_mes", "")).find("{{") < 0, "first_mes macros resolved")
 	var long_hist: Array = []
 	for i in 40:
@@ -486,6 +497,19 @@ func _test_nine_long() -> void:
 	_ok(other.answer_memory_question("我叫什么").find("阿宁") < 0, "another character does not inherit the private name")
 	_wipe_mem(id)
 	_wipe_mem("_test_nine_other")
+
+
+func _test_clock() -> void:
+	print("== clock ==")
+	_ok(ChatClock.is_clock_question("今天是几号？"), "date question")
+	_ok(ChatClock.is_clock_question("现在几点了？"), "time question")
+	_ok(not ChatClock.is_clock_question("你好"), "greeting is not clock")
+	_ok(not ChatNews.needs_network_lookup("今天是几号？"), "date does not use network lookup")
+	_ok(not ChatNews.needs_network_lookup("现在几点了？"), "time does not use network lookup")
+	var a := ChatClock.answer("今天是几号？")
+	_ok(a.find("本地时钟") >= 0 and a.find("年") >= 0 and a.find("http") < 0, "date answer is local without links")
+	var b := ChatClock.answer("现在几点了？")
+	_ok(b.find(":") >= 0 and b.find("本地") >= 0, "time answer shows clock")
 
 
 func _test_news() -> void:
@@ -1003,9 +1027,9 @@ func _test_voice_p3() -> void:
 	_ok(ChatTextUtil.to_simplified("小雲今日靈田可曾澆過？") == "小云今日灵田可曾浇过？", "traditional to simplified")
 	_ok(ChatTextUtil.to_simplified("你好") == "你好", "already simplified stays")
 	var sw := FileAccess.get_file_as_string("res://web/sw.js")
-	_ok(sw.find("qiyunju-shell-v17") >= 0 and sw.find("qiyunju_chat.js") >= 0 and sw.find("qiyunju_ime.js") >= 0 and sw.find("NETWORK_FIRST") >= 0, "sw cache v17 network-first")
+	_ok(sw.find("qiyunju-shell-v18") >= 0 and sw.find("qiyunju_chat.js") >= 0 and sw.find("qiyunju_ime.js") >= 0 and sw.find("NETWORK_FIRST") >= 0, "sw cache v18 network-first")
 	var chat_js := FileAccess.get_file_as_string("res://web/qiyunju_chat.js")
-	_ok(chat_js.find("chat-19") >= 0 and chat_js.find("qiyunju-log") >= 0 and chat_js.find("pan-y") >= 0 and chat_js.find("setNote") >= 0, "build chat-19 sits with the log")
+	_ok(chat_js.find("chat-20") >= 0 and chat_js.find("qiyunju-log") >= 0 and chat_js.find("pan-y") >= 0 and chat_js.find("setNote") >= 0, "build chat-20 sits with the log")
 	var ime_js := FileAccess.get_file_as_string("res://web/qiyunju_ime.js")
 	_ok(ime_js.find("#fffaf3") >= 0 and ime_js.find("Math.max(36") < 0, "composer uses parchment and the reserved height")
 	var ime_src := FileAccess.get_file_as_string("res://scripts/chat/chat_web_input.gd")
