@@ -83,13 +83,13 @@ func build() -> Control:
 	_worker_model_box.add_child(_worker_vision_model)
 	root.add_child(_worker_model_box)
 	_sync_vis()
-	root.add_child(UI.lbl("时事检索", 24, UI.INK, true))
-	var news_hint := UI.lbl("默认会在你问最近的新闻、上市或官宣时，只把这一句发给畅聊服务。不附带记忆、整段聊天或密钥。服务没接通时会直接说不能确认，不会假装查过，也不会编链接。即便接通，目前也只是一份公开标题源，不是全网搜索。", 18, UI.INK_SOFT)
+	root.add_child(UI.lbl("联网检索", 24, UI.INK, true))
+	var news_hint := UI.lbl("只在需要外部查证时触发（例如最近新闻、上市消息、或你明确说「查一下」「搜一下」）。只发送这一句，不附带整段聊天或密钥。服务未接通或没有命中时会说明不能确认，不会编造。默认 Worker 接通后为维基百科摘要 + BBC 世界新闻标题，不是全网搜索；可选 Brave 需另行在 Worker 配置密钥。", 18, UI.INK_SOFT)
 	news_hint.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
 	news_hint.custom_minimum_size = Vector2(560, 0)
 	root.add_child(news_hint)
 	_news_auto = CheckButton.new()
-	_news_auto.text = "自动检索时事（服务接通后才发出这一句）"
+	_news_auto.text = "允许联网检索（服务接通后才发出这一句）"
 	_news_auto.button_pressed = cfg.news_auto
 	_news_auto.add_theme_font_size_override("font_size", 20)
 	root.add_child(_news_auto)

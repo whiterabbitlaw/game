@@ -352,8 +352,8 @@ func _send() -> void:
 		_resight = false
 		_accept_reply(remembered)
 		return
-	if ChatNews.is_news_question(text) and attach_for_send.is_empty():
-		var news_text := await _answer_news(text)
+	if ChatNews.needs_network_lookup(text) and attach_for_send.is_empty():
+		var news_text := await _answer_network(text)
 		_accept_reply(news_text)
 		return
 	_concept_note = ChatNews.needs_concept_note(text)
@@ -373,30 +373,30 @@ func _send() -> void:
 	client.chat(packed["messages"])
 
 
-func _answer_news(question: String) -> String:
+func _answer_network(question: String) -> String:
 	var cfg := ChatConfig.new()
 	cfg.load_from_disk()
 	if not cfg.news_auto:
-		_set_status("时事检索已关闭")
+		_set_status("联网检索已关闭")
 		return ChatNews.render(question, {"reason": "off"})
 	if client == null:
-		_set_status("时事检索未接通")
+		_set_status("联网检索未接通")
 		return ChatNews.render(question, {"reason": "endpoint_missing"})
-	_set_status("正在确认时事检索是否接通…")
+	_set_status("正在确认联网检索是否接通…")
 	var cap: Dictionary = await client.probe_news()
 	if str(cap.get("reason", "")) == "custom_api":
-		_set_status("自定义接口不含时事检索")
+		_set_status("自定义接口不含联网检索")
 		return ChatNews.render(question, cap)
 	if not bool(cap.get("enabled", false)):
-		_set_status("时事检索未接通")
+		_set_status("联网检索未接通")
 		return ChatNews.render(question, cap)
-	_set_status("正在读取公开标题源…")
+	_set_status("正在检索公开来源…")
 	var payload: Dictionary = await client.query_news(question)
 	if not bool(payload.get("enabled", false)):
-		_set_status("时事检索未接通")
+		_set_status("联网检索未接通")
 		return ChatNews.render(question, payload)
 	var shown := ChatNews.validate_items(payload.get("items", [])).size()
-	_set_status("标题源返回 %d 条，不是全网搜索" % shown)
+	_set_status("公开来源返回 %d 条（附可点链接）" % shown)
 	return ChatNews.render(question, payload)
 
 
@@ -681,17 +681,41 @@ func _bubble(role: String, text: String) -> void:
 	var vb := VBoxContainer.new()
 	wrap.add_child(vb)
 	vb.add_child(UI.lbl(who, 18, UI.INK_SOFT, true))
-	var body := UI.lbl(text, 22, color)
-	body.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
-	body.custom_minimum_size = Vector2(0, 0)
-	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var body: Control
+	if role != "user" and text.find("https://") >= 0:
+		var rtl := RichTextLabel.new()
+		rtl.bbcode_enabled = true
+		rtl.fit_content = true
+		rtl.scroll_active = false
+		rtl.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+		rtl.custom_minimum_size = Vector2(0, 0)
+		rtl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		rtl.add_theme_font_size_override("normal_font_size", 22)
+		rtl.add_theme_color_override("default_color", color)
+		rtl.meta_clicked.connect(func(meta: Variant):
+			var url := str(meta)
+			if url.begins_with("https://"):
+				DisplayServer.clipboard_set(url)
+				_set_status("已复制链接（浏览器可粘贴打开）：" + url.substr(0, 48))
+		)
+		rtl.text = ChatNews.linkify_bbcode(text)
+		rtl.mouse_filter = Control.MOUSE_FILTER_STOP
+		body = rtl
+	else:
+		body = UI.lbl(text, 22, color)
+		body.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+		body.custom_minimum_size = Vector2(0, 0)
+		body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	wrap.set_meta("qy_role", role)
 	wrap.set_meta("qy_who", who)
 	wrap.set_meta("qy_text", text)
 	wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	body.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if body is RichTextLabel:
+		pass
+	else:
+		body.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(body)
 	log_box.add_child(wrap)
 	_scroll_to_end()
