@@ -43,33 +43,70 @@ function pad(n) {
   return String(n).padStart(2, "0");
 }
 
-export function resolveClientInstant(clientNow, serverMs = Date.now()) {
+/** @typedef {{ y: number, mo: number, d: number, h: number, mi: number, wd: number }} WallClock */
+
+/** Parse Godot iso_local: timezone-naive wall clock, never via Date(iso). */
+export function parseIsoLocalWall(iso) {
+  const m = String(iso || "")
+    .trim()
+    .match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const h = Number(m[4]);
+  const mi = Number(m[5]);
+  const anchor = new Date(Date.UTC(y, mo - 1, d));
+  return { y, mo, d, h, mi, wd: anchor.getUTCDay() };
+}
+
+/** UTC unix seconds + east-of-UTC offset minutes → wall clock (UTC getters on shifted ms). */
+export function wallFromUnixOffset(unix, offsetMinutes) {
+  const ms = unix * 1000 + offsetMinutes * 60_000;
+  const d = new Date(ms);
+  return {
+    y: d.getUTCFullYear(),
+    mo: d.getUTCMonth() + 1,
+    d: d.getUTCDate(),
+    h: d.getUTCHours(),
+    mi: d.getUTCMinutes(),
+    wd: d.getUTCDay(),
+  };
+}
+
+export function resolveClientWall(clientNow, serverMs = Date.now()) {
   const raw = clientNow && typeof clientNow === "object" ? clientNow : null;
-  const iso = raw && String(raw.iso_local || raw.iso || "").trim();
-  if (iso) {
-    const d = new Date(iso);
-    if (Number.isFinite(d.getTime())) return d;
+  if (!raw) return null;
+  const iso = String(raw.iso_local || "").trim();
+  const wall = parseIsoLocalWall(iso);
+  if (wall) return wall;
+  const unix = Number(raw.unix);
+  const offMin = Number(raw.offset_minutes);
+  if (Number.isFinite(unix) && Number.isFinite(offMin)) {
+    return wallFromUnixOffset(unix, offMin);
   }
-  const unix = raw && Number(raw.unix);
-  if (Number.isFinite(unix)) return new Date(unix * 1000);
-  const offMin = raw && Number(raw.offset_minutes);
+  if (Number.isFinite(unix)) {
+    const d = new Date(unix * 1000);
+    return {
+      y: d.getUTCFullYear(),
+      mo: d.getUTCMonth() + 1,
+      d: d.getUTCDate(),
+      h: d.getUTCHours(),
+      mi: d.getUTCMinutes(),
+      wd: d.getUTCDay(),
+    };
+  }
   if (Number.isFinite(offMin)) {
-    const utc = new Date(serverMs);
-    return new Date(utc.getTime() + offMin * 60_000);
+    return wallFromUnixOffset(Math.floor(serverMs / 1000), offMin);
   }
   return null;
 }
 
-function formatParts(date, question) {
-  const y = date.getFullYear();
-  const mo = date.getMonth() + 1;
-  const d = date.getDate();
-  const h = date.getHours();
-  const mi = date.getMinutes();
-  const wd = date.getDay();
-  const weekday = WEEKDAY_ZH[wd] || String(wd);
-  const dateLine = `${y}年${mo}月${d}日（星期${weekday}）`;
-  const timeLine = `${pad(h)}:${pad(mi)}`;
+/** @param {WallClock} wall */
+function formatParts(wall, question) {
+  const weekday = WEEKDAY_ZH[wall.wd] || String(wall.wd);
+  const dateLine = `${wall.y}年${wall.mo}月${wall.d}日（星期${weekday}）`;
+  const timeLine = `${pad(wall.h)}:${pad(wall.mi)}`;
   const parts = [];
   parts.push("这是对照你设备上的本地时钟（不是猜的，也没有上网查）。");
   if (wantsDate(question)) parts.push(`今天的日期：${dateLine}。`);
@@ -80,8 +117,8 @@ function formatParts(date, question) {
 
 export function answerClock(question, clientNow, serverMs = Date.now()) {
   if (!isClockQuestion(question)) return null;
-  const instant = resolveClientInstant(clientNow, serverMs);
-  if (instant) return formatParts(instant, question);
+  const wall = resolveClientWall(clientNow, serverMs);
+  if (wall) return formatParts(wall, question);
   const utc = new Date(serverMs);
   const utcLine = `${utc.getUTCFullYear()}-${pad(utc.getUTCMonth() + 1)}-${pad(utc.getUTCDate())} ${pad(utc.getUTCHours())}:${pad(utc.getUTCMinutes())} UTC`;
   return (

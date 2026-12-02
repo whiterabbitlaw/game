@@ -71,9 +71,16 @@ def inject(dest: Path) -> None:
         m = re.search(r'var BUILD = "([^"]+)"', chat_js.read_text(encoding="utf-8"))
         if m:
             build = m.group(1)
+    html = re.sub(
+        r"<script>\s*\(function\s*\(\)\s*\{[\s\S]*?var PACK_REV[\s\S]*?\}\)\(\);\s*</script>\s*",
+        "",
+        html,
+        flags=re.IGNORECASE,
+    )
+    html = re.sub(r"/\* qiyunju-pack-rev \*/[\s\S]*?\}\)\(\);\s*\n?", "", html)
     pack_hook = (
-        f"\n<script>\n"
-        f"(function(){{\n"
+        f"/* qiyunju-pack-rev */\n"
+        f"(function() {{\n"
         f'  var PACK_REV = "{build}";\n'
         f"  var cfg = typeof GODOT_CONFIG !== 'undefined' ? GODOT_CONFIG : null;\n"
         f"  if (cfg) {{\n"
@@ -86,10 +93,14 @@ def inject(dest: Path) -> None:
         f"      return base;\n"
         f"    }};\n"
         f"  }}\n"
-        f"}})();\n</script>\n"
+        f"}})();\n"
     )
-    if "PACK_REV" not in html and "const GODOT_CONFIG" in html:
-        html = html.replace("const engine = new Engine(GODOT_CONFIG);", pack_hook + "const engine = new Engine(GODOT_CONFIG);", 1)
+    if "const GODOT_CONFIG" in html and "const engine = new Engine(GODOT_CONFIG);" in html:
+        html = html.replace(
+            "const engine = new Engine(GODOT_CONFIG);",
+            pack_hook + "const engine = new Engine(GODOT_CONFIG);",
+            1,
+        )
     html_path.write_text(html, encoding="utf-8")
     print("pwa injected:", dest)
 
