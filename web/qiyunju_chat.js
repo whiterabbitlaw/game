@@ -2,7 +2,7 @@
    活动条拖不动。这一层用浏览器自己的 overflow 滚动，支持滑动和拖动滚动条。 */
 (function (root) {
   "use strict";
-  var BUILD = "chat-20";
+  var BUILD = "chat-21";
   var log = null;
   var scroller = null;
   var bar = null;

@@ -85,6 +85,9 @@ func assemble(char_id: String, history: Array, user_text: String, memory: ChatMe
 			inserts[idx] = PackedStringArray()
 		inserts[idx].append(_macro(str(s.get("content", "")), char_name))
 	var system_body := system_text
+	var time_ctx := ChatClock.grounding_line()
+	if time_ctx != "":
+		system_body = (system_body + "\n\n" + time_ctx).strip_edges()
 	if post != "":
 		system_body = (system_body + "\n\n" + post).strip_edges()
 	var messages: Array = []

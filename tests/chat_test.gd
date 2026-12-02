@@ -17,6 +17,7 @@ func _initialize() -> void:
 	_test_nine_long()
 	_test_news()
 	_test_clock()
+	_test_clock_worker_body()
 	_test_anniversary()
 	_test_custom_api()
 	_test_worker_models()
@@ -499,10 +500,25 @@ func _test_nine_long() -> void:
 	_wipe_mem("_test_nine_other")
 
 
+func _test_clock_worker_body() -> void:
+	print("== clock worker body ==")
+	var cfg := ChatConfig.new()
+	cfg.provider = ChatConfig.PROVIDER_WORKER
+	var ctx: Dictionary = ChatClock.client_context_payload()
+	_ok(str(ctx.get("iso_local", "")).length() >= 10, "client_now iso_local")
+	var plan: Dictionary = cfg.plan_chat([{"role": "system", "content": "s"}, {"role": "user", "content": "现在几点了？"}])
+	var body: Dictionary = plan.get("body", {})
+	_ok(body.has("client_now") and typeof(body.get("client_now")) == TYPE_DICTIONARY, "worker body carries client_now")
+	var packed := ChatPromptAssembler.new().assemble("nuanyang", [], "你好")
+	var sys := str((packed.get("messages", []) as Array)[0].get("content", ""))
+	_ok(sys.find("【当前设备本地时间") >= 0, "system block injects local time grounding")
+
+
 func _test_clock() -> void:
 	print("== clock ==")
 	_ok(ChatClock.is_clock_question("今天是几号？"), "date question")
 	_ok(ChatClock.is_clock_question("现在几点了？"), "time question")
+	_ok(ChatClock.is_clock_question("现在几点"), "time without 了")
 	_ok(not ChatClock.is_clock_question("你好"), "greeting is not clock")
 	_ok(not ChatNews.needs_network_lookup("今天是几号？"), "date does not use network lookup")
 	_ok(not ChatNews.needs_network_lookup("现在几点了？"), "time does not use network lookup")
@@ -1027,9 +1043,9 @@ func _test_voice_p3() -> void:
 	_ok(ChatTextUtil.to_simplified("小雲今日靈田可曾澆過？") == "小云今日灵田可曾浇过？", "traditional to simplified")
 	_ok(ChatTextUtil.to_simplified("你好") == "你好", "already simplified stays")
 	var sw := FileAccess.get_file_as_string("res://web/sw.js")
-	_ok(sw.find("qiyunju-shell-v18") >= 0 and sw.find("qiyunju_chat.js") >= 0 and sw.find("qiyunju_ime.js") >= 0 and sw.find("NETWORK_FIRST") >= 0, "sw cache v18 network-first")
+	_ok(sw.find("qiyunju-shell-v19") >= 0 and sw.find("index\\.pck") >= 0 and sw.find("qiyunju_chat.js") >= 0 and sw.find("qiyunju_ime.js") >= 0 and sw.find("NETWORK_FIRST") >= 0, "sw cache v19 network-first pack")
 	var chat_js := FileAccess.get_file_as_string("res://web/qiyunju_chat.js")
-	_ok(chat_js.find("chat-20") >= 0 and chat_js.find("qiyunju-log") >= 0 and chat_js.find("pan-y") >= 0 and chat_js.find("setNote") >= 0, "build chat-20 sits with the log")
+	_ok(chat_js.find("chat-21") >= 0 and chat_js.find("qiyunju-log") >= 0 and chat_js.find("pan-y") >= 0 and chat_js.find("setNote") >= 0, "build chat-21 sits with the log")
 	var ime_js := FileAccess.get_file_as_string("res://web/qiyunju_ime.js")
 	_ok(ime_js.find("#fffaf3") >= 0 and ime_js.find("Math.max(36") < 0, "composer uses parchment and the reserved height")
 	var ime_src := FileAccess.get_file_as_string("res://scripts/chat/chat_web_input.gd")
