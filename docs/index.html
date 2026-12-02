@@ -130,8 +130,24 @@ html, body { overflow: hidden !important; overscroll-behavior: none; width: 100%
 
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":29036664,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":29038648,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
+
+/* qiyunju-pack-rev */
+(function() {
+  var PACK_REV = "chat-21";
+  var cfg = typeof GODOT_CONFIG !== 'undefined' ? GODOT_CONFIG : null;
+  if (cfg) {
+    var _loc = cfg.locateFile;
+    cfg.locateFile = function(path, prefix) {
+      var base = _loc ? _loc(path, prefix) : prefix + path;
+      if (path.endsWith('.pck') || path.endsWith('.wasm')) {
+        return base + (base.indexOf('?') >= 0 ? '&' : '?') + 'v=' + encodeURIComponent(PACK_REV);
+      }
+      return base;
+    };
+  }
+})();
 const engine = new Engine(GODOT_CONFIG);
 
 (function () {

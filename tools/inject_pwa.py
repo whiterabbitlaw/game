@@ -65,6 +65,42 @@ def inject(dest: Path) -> None:
         )
     html = re.sub(r"<meta name=\"viewport\"[^>]*>\s*", "", html, flags=re.IGNORECASE)
     html = html.replace("<head>", "<head>\n\t\t" + VIEWPORT, 1)
+    build = "0"
+    chat_js = WEB / "qiyunju_chat.js"
+    if chat_js.exists():
+        m = re.search(r'var BUILD = "([^"]+)"', chat_js.read_text(encoding="utf-8"))
+        if m:
+            build = m.group(1)
+    html = re.sub(
+        r"<script>\s*\(function\s*\(\)\s*\{[\s\S]*?var PACK_REV[\s\S]*?\}\)\(\);\s*</script>\s*",
+        "",
+        html,
+        flags=re.IGNORECASE,
+    )
+    html = re.sub(r"/\* qiyunju-pack-rev \*/[\s\S]*?\}\)\(\);\s*\n?", "", html)
+    pack_hook = (
+        f"/* qiyunju-pack-rev */\n"
+        f"(function() {{\n"
+        f'  var PACK_REV = "{build}";\n'
+        f"  var cfg = typeof GODOT_CONFIG !== 'undefined' ? GODOT_CONFIG : null;\n"
+        f"  if (cfg) {{\n"
+        f"    var _loc = cfg.locateFile;\n"
+        f"    cfg.locateFile = function(path, prefix) {{\n"
+        f"      var base = _loc ? _loc(path, prefix) : prefix + path;\n"
+        f"      if (path.endsWith('.pck') || path.endsWith('.wasm')) {{\n"
+        f"        return base + (base.indexOf('?') >= 0 ? '&' : '?') + 'v=' + encodeURIComponent(PACK_REV);\n"
+        f"      }}\n"
+        f"      return base;\n"
+        f"    }};\n"
+        f"  }}\n"
+        f"}})();\n"
+    )
+    if "const GODOT_CONFIG" in html and "const engine = new Engine(GODOT_CONFIG);" in html:
+        html = html.replace(
+            "const engine = new Engine(GODOT_CONFIG);",
+            pack_hook + "const engine = new Engine(GODOT_CONFIG);",
+            1,
+        )
     html_path.write_text(html, encoding="utf-8")
     print("pwa injected:", dest)
 

@@ -22,6 +22,8 @@ static func is_clock_question(text: String) -> bool:
 		return true
 	if t.find("今天是几") >= 0 or t.find("现在几") >= 0:
 		return true
+	if t.find("现在") >= 0 and t.find("几") >= 0 and (t.find("点") >= 0 or t.find("时") >= 0):
+		return true
 	for key in ["what time is it", "what's the time", "what date is it", "what day is it"]:
 		if lower.find(key) >= 0:
 			return true
@@ -56,7 +58,7 @@ static func answer(text: String) -> String:
 	var wd := int(now.get("weekday", 0))
 	if wd < 0 or wd >= WEEKDAY_ZH.size():
 		wd = 0
-	var weekday := WEEKDAY_ZH[wd]
+	var weekday: String = WEEKDAY_ZH[wd]
 	var date_line := "%d年%d月%d日（星期%s）" % [y, mo, d, weekday]
 	var time_line := "%02d:%02d" % [h, mi]
 	var parts: PackedStringArray = []
@@ -68,3 +70,41 @@ static func answer(text: String) -> String:
 	if parts.size() == 1:
 		parts.append("今天的日期：%s；现在大约是 %s。" % [date_line, time_line])
 	return "\n".join(parts)
+
+
+static func client_context_payload() -> Dictionary:
+	var now := Time.get_datetime_dict_from_system()
+	var tz: Dictionary = Time.get_time_zone_from_system()
+	var bias := int(tz.get("bias", 0))
+	var unix := int(Time.get_unix_time_from_system())
+	var y := int(now.get("year", 1970))
+	var mo := int(now.get("month", 1))
+	var d := int(now.get("day", 1))
+	var h := int(now.get("hour", 0))
+	var mi := int(now.get("minute", 0))
+	var se := int(now.get("second", 0))
+	return {
+		"unix": unix,
+		"iso_local": "%04d-%02d-%02dT%02d:%02d:%02d" % [y, mo, d, h, mi, se],
+		"offset_minutes": -bias,
+		"timezone_name": str(tz.get("name", "")),
+	}
+
+
+static func grounding_line() -> String:
+	var now := Time.get_datetime_dict_from_system()
+	var wd := int(now.get("weekday", 0))
+	if wd < 0 or wd >= WEEKDAY_ZH.size():
+		wd = 0
+	var line := "%d年%d月%d日（星期%s） %02d:%02d" % [
+		int(now.get("year", 1970)),
+		int(now.get("month", 1)),
+		int(now.get("day", 1)),
+		WEEKDAY_ZH[wd],
+		int(now.get("hour", 0)),
+		int(now.get("minute", 0)),
+	]
+	return (
+		"【当前设备本地时间（事实，不是剧情设定）】%s。"
+		+ "玩家问几点、今天几号、星期几时，必须用这一时间作答，不要假装没有钟表、不要让玩家自己去查手机，也不要用天色猜时辰。"
+	) % line

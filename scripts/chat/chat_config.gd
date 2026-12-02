@@ -233,7 +233,11 @@ func plan_chat(messages: Array) -> Dictionary:
 			"headers": PackedStringArray(["Content-Type: application/json", "Accept: application/json"]),
 			"body": body,
 		}
-	var body2 := {"messages": messages, "model": effective_worker_model()}
+	var body2 := {
+		"messages": messages,
+		"model": effective_worker_model(),
+		"client_now": ChatClock.client_context_payload(),
+	}
 	return {
 		"kind": PROVIDER_WORKER,
 		"url": worker_chat_url(),

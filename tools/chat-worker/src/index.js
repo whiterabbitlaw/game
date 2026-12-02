@@ -6,6 +6,7 @@
  */
 import { answerNewsRequest, newsCapability } from "./news.mjs";
 import { coalesceSystemMessages } from "./messages.mjs";
+import { answerClock, lastUserText } from "./clock.mjs";
 
 // qwen3-30b-a3b-fp8 was deprecated by Cloudflare on 2026-11-20 (error 5028).
 // Production still answers a request that includes `model`. This default applies
@@ -126,6 +127,11 @@ async function handleChat(request, env, origin) {
   const messages = Array.isArray(body.messages) ? body.messages : [];
   if (!messages.length) return json(origin, { error: "messages required" }, 400);
   const model = body.model || env.MODEL || DEFAULT_MODEL;
+  const userQ = lastUserText(messages);
+  const clockText = answerClock(userQ, body.client_now);
+  if (clockText) {
+    return json(origin, { text: clockText, model, grounded: "clock" });
+  }
   const text = await generateText(env, messages, model);
   return json(origin, { text, model });
 }
